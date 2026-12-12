@@ -239,13 +239,16 @@ Footer JSON:
   "learned": [{"first_key": "<hex>", "last_key": "<hex>",
                "slope": 0.0, "intercept": 0.0,
                "max_error_records": 16}],
-  "offsets_sample": [0, 4096, 8192]
+  "offsets_sample": [0, 4096, 8192],
+  "sample_stride": 16,
+  "tombstones": 0
 }
 ```
 
 `min_key`/`max_key` bound the segment's key range (used by scans and
 by the overlap computation in §6.2). `bloom` is §8; `learned` is §7;
-`offsets_sample` is a sparse list of frame offsets that lets a reader
+`offsets_sample` (every `sample_stride` records; `tombstones` counts
+delete frames in the segment) is a sparse list of frame offsets that lets a reader
 land on a frame boundary near a predicted offset without scanning from
 the start of the data section. The footer is JSON (and the bloom data
 base64 inside it) deliberately: at toy scale, inspectability beats the
@@ -461,7 +464,8 @@ points, splitting greedily so that within every piece the prediction
 error, expressed in records, is at most `max_error_records`:
 
 ```
-predicted_offset ≈ slope * coord(key) + intercept     (per piece)
+predicted_offset ≈ intercept + slope * (coord(key) - coord(first_key))
+                                                        (per piece)
 |predicted_rank - actual_rank| <= max_error_records   (guaranteed)
 ```
 
@@ -479,7 +483,10 @@ is provable at build time from data already in hand.
 
 1. Select the piece whose `[first_key, last_key]` contains the key
    (no piece → key outside the segment's range → absent).
-2. Predict `offset = slope * coord(key) + intercept`.
+2. Predict `offset = intercept + slope * (coord(key) - coord(first_key))`.
+   The intercept is *relative* — the predicted offset at the piece's
+   first key — rather than the textbook absolute form, which suffers
+   float64 cancellation when keys cluster at large coordinates.
 3. Seek to the frame at or before `offset - error_window`, where
    `error_window` covers `max_error_records` frames (using
    `offsets_sample` to land on a frame boundary).
