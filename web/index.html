@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FluxDB — segment &amp; compaction visualiser</title>
+<meta name="description" content="Animated simulation of FluxDB flux compaction, bloom-gated probes and learned-index point reads.">
+<link rel="stylesheet" href="flux.css">
+</head>
+<body>
+<div id="loading-state" class="loading-state" role="status" aria-live="polite">
+  <div class="loading-card">
+    <div class="loading-bars" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    <p class="loading-title">Sealing first segment…</p>
+    <p class="loading-sub">Loading the FluxDB policy simulation.</p>
+  </div>
+</div>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+        <rect x="2" y="20" width="7" height="9" rx="1.5" class="bm-cold"/>
+        <rect x="11" y="13" width="7" height="16" rx="1.5" class="bm-warm"/>
+        <rect x="20" y="5" width="7" height="24" rx="1.5" class="bm-hot"/>
+      </svg>
+      <div>
+        <h1>FluxDB</h1>
+        <p class="tagline">Log-structured storage with time-decayed “flux” compaction and a learned index per segment.</p>
+      </div>
+    </div>
+    <p class="honest-label" id="honest-label">Simulation of the engine's policy — the real engine is the Python package</p>
+  </div>
+</header>
+
+<main class="layout" id="app" aria-busy="true">
+  <section class="panel controls-panel" aria-labelledby="controls-heading">
+    <h2 id="controls-heading">Workload controls</h2>
+    <div class="controls-row">
+      <button type="button" id="btn-play" aria-pressed="false">
+        <span class="btn-icon" id="btn-play-icon" aria-hidden="true">▶</span>
+        <span id="btn-play-label">Play</span>
+      </button>
+      <button type="button" id="btn-step">Step</button>
+      <label class="field">
+        <span>Speed</span>
+        <select id="speed-select" aria-label="Simulation speed">
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Workload preset</span>
+        <select id="preset-select" aria-label="Workload preset">
+          <option value="uniform" selected>Uniform writes</option>
+          <option value="hot-key">Hot-key overwrites</option>
+          <option value="cold-archive">Cold archive</option>
+        </select>
+      </label>
+      <button type="button" id="btn-reset" class="btn-quiet">Reset</button>
+    </div>
+
+    <form class="manual-row" id="manual-form">
+      <label class="field field-key">
+        <span>Key (0–999, e.g. k420)</span>
+        <input id="key-input" name="key" type="text" inputmode="numeric" autocomplete="off"
+               placeholder="k420" value="k420" aria-describedby="key-hint">
+      </label>
+      <div class="manual-buttons">
+        <button type="submit" id="btn-put">Put</button>
+        <button type="button" id="btn-get">Get</button>
+        <button type="button" id="btn-delete">Delete</button>
+        <button type="button" id="btn-flush">Flush</button>
+        <button type="button" id="btn-compact">Compact</button>
+        <label class="check-field" for="force-compact">
+          <input type="checkbox" id="force-compact"> Force merge all
+        </label>
+      </div>
+      <p class="hint" id="key-hint">Manual operations act on the simulation immediately. Keys outside 0–999 are rejected with a message below.</p>
+    </form>
+    <p class="status-line" id="status-line" role="status" aria-live="polite">Ready.</p>
+    <p class="keys-hint">Keyboard: <kbd>P</kbd> play/pause · <kbd>S</kbd> step · <kbd>F</kbd> flush · <kbd>C</kbd> compact · <kbd>G</kbd> get key above</p>
+  </section>
+
+  <section class="stats-grid" aria-label="Engine statistics">
+    <div class="stat"><span class="stat-label">Segments</span><span class="stat-value" id="stat-segments">0</span><span class="stat-note">sealed, immutable</span></div>
+    <div class="stat"><span class="stat-label">Live records (est.)</span><span class="stat-value" id="stat-records">0</span><span class="stat-note" id="stat-records-note">0 stored incl. stale versions</span></div>
+    <div class="stat"><span class="stat-label">Space amplification</span><span class="stat-value" id="stat-space-amp">—</span><span class="stat-note">stored ÷ live, estimate</span></div>
+    <div class="stat"><span class="stat-label">Bloom skips</span><span class="stat-value" id="stat-bloom-skips">0</span><span class="stat-note" id="stat-bloom-note">of 0 segment probes</span></div>
+    <div class="stat"><span class="stat-label">Puts / gets</span><span class="stat-value" id="stat-ops">0 / 0</span><span class="stat-note" id="stat-deletes-note">0 deletes</span></div>
+    <div class="stat"><span class="stat-label">Compactions</span><span class="stat-value" id="stat-compactions">0</span><span class="stat-note" id="stat-compacted-note">0 records merged</span></div>
+  </section>
+
+  <section class="panel stage-panel" aria-labelledby="stage-heading">
+    <div class="panel-head">
+      <h2 id="stage-heading">Segments, oldest → newest</h2>
+      <p class="panel-sub">Temperature = exp(−age/τ) + min(heat, 1). Colour is backed by a numeric value and a HOT / WARM / COOL / COLD label on every block.</p>
+    </div>
+
+    <div class="keyspace" aria-hidden="true">
+      <span>k000</span>
+      <div class="keyspace-track"><div class="keyspace-hotspot" id="keyspace-hotspot"></div></div>
+      <span>k999</span>
+    </div>
+    <p class="keyspace-caption" id="keyspace-caption">Each segment’s inner bar shows the slice of the k000–k999 keyspace it covers. Overlap between neighbours is what makes a merge worth paying for.</p>
+
+    <div class="stage" id="stage">
+      <div class="segments-lane" id="segments-lane" aria-label="Sealed segments"></div>
+      <article class="active-log" id="active-log" aria-label="Active log and memtable">
+        <header>
+          <span class="seg-id">active.log</span>
+          <span class="temp-chip temp-active">ACTIVE · unsorted</span>
+        </header>
+        <p class="active-count"><strong id="memtable-count">0</strong> records in memtable</p>
+        <div class="memtable-fill" aria-hidden="true"><div id="memtable-fill-bar"></div></div>
+        <p class="seg-meta" id="memtable-meta">Flush seals at 36 records. Writes append here first (WAL), then update the memtable.</p>
+        <ul class="recent-writes" id="recent-writes" aria-label="Most recent writes"></ul>
+      </article>
+    </div>
+    <div class="empty-state" id="empty-state">
+      <p><strong>No sealed segments yet.</strong> Press Play (or Step) — writes land in <code>active.log</code> on the right, and Flush seals them into the first sorted segment.</p>
+    </div>
+  </section>
+
+  <div class="two-col">
+    <section class="panel" aria-labelledby="probe-heading">
+      <h2 id="probe-heading">Point-read probe</h2>
+      <p class="panel-sub">Reads check the memtable, then segments newest → oldest. A bloom filter gates each segment; survivors use the learned index to predict an offset, then bounded-scan the error window.</p>
+      <div id="probe-panel">
+        <p class="empty-inline" id="probe-empty">No read yet. Press <strong>Get</strong> (or let the workload run) to watch a probe skip cold segments and predict its landing offset.</p>
+        <div id="probe-result" hidden></div>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="policy-heading">
+      <h2 id="policy-heading">Flux compaction policy</h2>
+      <p class="panel-sub">Adjacent pairs are scored <code>overlap_ratio × mean(temperature)</code>. The best pair merges when its score reaches <strong>0.25</strong> (background compaction runs once four segments have accumulated; the Compact button applies the same rule immediately); cold, disjoint segments are left alone, trading bounded space for less write amplification.</p>
+      <div id="policy-panel">
+        <p class="empty-inline" id="policy-empty">Fewer than two segments — no candidate merge sets yet. Flush twice to see pairs scored.</p>
+        <table class="policy-table" id="policy-table" hidden>
+          <caption class="visually-hidden">Candidate compaction merge sets and their flux scores</caption>
+          <thead><tr><th scope="col">Pair</th><th scope="col">Overlap</th><th scope="col">Mean temp</th><th scope="col">Score</th><th scope="col">Verdict</th></tr></thead>
+          <tbody id="policy-body"></tbody>
+        </table>
+      </div>
+      <h3 class="log-heading">Event log</h3>
+      <ol class="event-log" id="event-log" aria-live="off"></ol>
+    </section>
+  </div>
+
+  <section class="panel benchmark-panel" aria-labelledby="benchmark-heading">
+    <div class="panel-head">
+      <h2 id="benchmark-heading">Benchmark — FluxDB vs SQLite</h2>
+      <p class="panel-sub">Operations per second per workload, loaded from <code>benchmark/results.json</code> when integration publishes it. Python vs C, so read the caveats in the README before quoting numbers.</p>
+    </div>
+    <div id="benchmark-body">
+      <p class="benchmark-placeholder" id="benchmark-placeholder">Benchmark results land with integration — no <code>results.json</code> is published yet, so there is nothing honest to chart here.</p>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <p>FluxDB · Crazy Concepts “Future Stack” · production-style design, toy-scale Python implementation. This page simulates the policy only; it stores nothing and talks to no server beyond fetching the benchmark file above.</p>
+    <p class="footer-params">Deterministic screenshots: <code>?preset=hot-key&amp;autoplay=0&amp;seed=7&amp;prerun=80</code> — params: <code>preset</code> (uniform|hot-key|cold-archive), <code>autoplay</code> (0|1), <code>seed</code> (integer), <code>prerun</code> (ticks applied instantly, max 500), <code>speed</code> (0.5|1|2|4), <code>probe</code> (key to read once, e.g. k420).</p>
+  </footer>
+</main>
+
+<script src="flux.js"></script>
+</body>
+</html>
