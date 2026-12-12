@@ -1,0 +1,70 @@
+{
+  "generated_ms": 1797085644159,
+  "records": 10000,
+  "value_size": 100,
+  "sync": false,
+  "python": "3.12.3",
+  "workloads": [
+    {
+      "name": "sequential-write",
+      "fluxdb_ops_s": 12400.51510053526,
+      "sqlite_ops_s": 133157.38094567892,
+      "fluxdb_p50_ms": null,
+      "sqlite_p50_ms": null,
+      "fluxdb_p95_ms": null,
+      "sqlite_p95_ms": null
+    },
+    {
+      "name": "random-overwrite",
+      "fluxdb_ops_s": 12620.265370987714,
+      "sqlite_ops_s": 18002.62376359833,
+      "fluxdb_p50_ms": null,
+      "sqlite_p50_ms": null,
+      "fluxdb_p95_ms": null,
+      "sqlite_p95_ms": null
+    },
+    {
+      "name": "point-read-hit",
+      "fluxdb_ops_s": 7478.84275956278,
+      "sqlite_ops_s": 16926.510924137947,
+      "fluxdb_p50_ms": 0.07249899999806075,
+      "sqlite_p50_ms": 0.012387999959173612,
+      "fluxdb_p95_ms": 0.1496439999755239,
+      "sqlite_p95_ms": 0.021903000288148178
+    },
+    {
+      "name": "point-read-miss",
+      "fluxdb_ops_s": 4502.596798861548,
+      "sqlite_ops_s": 19152.13597461922,
+      "fluxdb_p50_ms": 0.05485299971041968,
+      "sqlite_p50_ms": 0.007851999725971837,
+      "fluxdb_p95_ms": 0.11806700013039517,
+      "sqlite_p95_ms": 0.012168000012025004
+    },
+    {
+      "name": "range-scan",
+      "fluxdb_ops_s": 7012.2225078865895,
+      "sqlite_ops_s": 316675.31454079243,
+      "fluxdb_p50_ms": null,
+      "sqlite_p50_ms": null,
+      "fluxdb_p95_ms": null,
+      "sqlite_p95_ms": null
+    }
+  ],
+  "space": {
+    "fluxdb_bytes": 2766473,
+    "sqlite_bytes": 2396160,
+    "live_payload_bytes": 1120000,
+    "fluxdb_amp": 2.4700651785714287,
+    "sqlite_amp": 2.1394285714285712
+  },
+  "caveats": [
+    "Python vs C: FluxDB is a pure-Python (stdlib-only) engine; SQLite is mature, heavily optimised C. Raw speed gaps mostly measure the language/runtime, not the storage design.",
+    "fsync modes: with --sync, FluxDB fsyncs its log on every put while SQLite (WAL, synchronous=FULL) fsyncs once per batched commit, so sync-mode write numbers are not like-for-like durability points. With --no-sync neither engine fsyncs on the write path (SQLite synchronous=OFF) and a crash can lose acknowledged writes in both.",
+    "Warm page cache: both engines run back-to-back in one process with the OS page cache warm; nothing here measures cold-cache or real-device read latency, and FluxDB runs its full sequence first.",
+    "Toy scale: the default dataset (tens of thousands of small records) fits in RAM and in a handful of segments/pages. Behaviour at gigabyte scale, under memory pressure, or with concurrent readers is not measured and would differ.",
+    "Design trade-offs, not just speed: FluxDB is a log-structured design that trades space amplification (stale versions until compaction) and read amplification (probing several segments, mitigated by bloom filters and the learned index) for low write amplification on overwrites; SQLite's B-tree updates pages in place, trading write amplification (page rewrites, WAL traffic) for compact space and single-tree reads. Compare the space amplification figures and the read/write mix, not ops/sec alone.",
+    "Space is measured after a final flush/checkpoint but before any compaction or VACUUM, so it includes overwritten versions and free pages; a compacted/VACUUMed database would be smaller.",
+    "Single process, single writer, no concurrency, no compression in either engine; values are incompressible-ish patterned bytes."
+  ]
+}
