@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.flux
+active.log
+MANIFEST.json
+*.db
+*.db-wal
+*.db-shm
